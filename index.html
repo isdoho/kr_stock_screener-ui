@@ -313,7 +313,7 @@ table.otable { min-width: 560px; }
           <output id="thrOut" for="thr"></output>
         </div>
         <div class="presets" id="presets" role="group" aria-label="문턱 프리셋"></div>
-        <label class="check"><input type="checkbox" id="cap" checked> 하루 최대 <span id="capN"></span>개만 발송 (config의 max_events)</label>
+        <label class="check"><input type="checkbox" id="cap" checked> 하루 최대 <span id="capN"></span>개만 표시 (config의 max_events)</label>
       </div>
     </div>
     <ol class="funnel" aria-label="걸러지는 과정">
@@ -373,6 +373,25 @@ table.otable { min-width: 560px; }
           </tr>
         </thead>
         <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" id="quietPanel" hidden aria-labelledby="qt-h">
+    <div>
+      <h2 id="qt-h">조용한 매집 관찰군</h2>
+      <p class="sub" id="quietNote"></p>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>종목</th><th>업종</th><th class="r">종가</th><th class="r">거래량 5/20일</th>
+            <th class="r">외인 5일</th><th class="r">기관 5일</th><th class="r">개인 5일</th>
+            <th class="r">외인 매수일</th><th class="r">20일 수익률</th><th>규칙</th>
+          </tr>
+        </thead>
+        <tbody id="quietRows"></tbody>
       </table>
     </div>
   </section>
@@ -453,17 +472,17 @@ function start(D) {
 
   /* 적중 기록 */
   const o = D.outcomes;
-  if (!o || !o.all || !o.all.n) {
+  if (!o || !o.all || !(o.all.n || o.quiet?.n || o.baseline?.n || o.unscored)) {
     $("ocSub").textContent = "신호일로부터 6거래일 뒤부터 채점이 쌓입니다 (5거래일 결과 + 공식 일봉 공개 1일).";
     $("ocWrap").hidden = true;
   } else {
-    $("ocSub").textContent = `${o.first} 이후 ${o.days}거래일 신호 · 적중 = 신호 다음 2~5거래일 안에 종가가 돌파가를 넘고 거래량 3배, 무효화가 먼저면 제외`;
-    const cell = (a, n) => `${nf(a)}<span class="m">${n ? pct(a / n, 0) : "-"}</span>`;
-    const ret = (x) => x == null ? "-" : (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+    $("ocSub").textContent = `${o.first} 이후 ${o.days}개 기록 신호일 · 출처 ${(o.sources || ["구버전 미구분"]).join("/")} · 미채점 ${o.unscored || 0}건 · 적중 = 신호 다음 2~5거래일 안에 종가가 돌파가를 넘고 거래량 3배, 무효화가 먼저면 제외`;
+    const cell = (a, n) => `${nf(a)}<span class="m">${n ? pct(a / n, 2) : "-"}</span>`;
+    const ret = (x) => x == null ? "-" : (x >= 0 ? "+" : "") + (x * 100).toFixed(3) + "%";
     const row = (name, s, cls) => `<tr class="${cls || ""}"><td>${esc(name)}</td><td class="r num">${nf(s.n)}</td>
       <td class="r num">${cell(s.hit, s.n)}</td><td class="r num">${cell(s.early, s.n)}</td><td class="r num">${cell(s.inv, s.n)}</td><td class="r num">${ret(s.ret5)}</td></tr>`;
     $("ocRows").innerHTML = Object.entries(o.bands).filter(([, s]) => s.n).map(([k, s]) => row(k, s)).join("") +
-      row("신규 후보 전체", o.all, "total") + row("비교군 (게이트 탈락)", o.baseline, "base");
+      row("신규 후보 전체", o.all, "total") + (o.quiet ? row("조용한 관찰군", o.quiet) : "") + row("비교군 (일별·매칭 전)", o.baseline, "base");
     $("ocHits").textContent = o.hits.length ? "적중 종목: " + o.hits.slice(0, 8).map((h) => `${h.name} ${h.t.slice(5)} (${h.day}일째, ${ret(h.ret5)})`).join(" · ") : "";
   }
 
@@ -488,7 +507,7 @@ function start(D) {
     const segs = r.c.map((v, k) => v > 0 ? `<span style="width:${(v / MAXSUM) * 100}%;background:var(${PARTS[k][2]})"></span>` : "").join("");
     return `<tr data-i="${i}">
       <td class="rank">${i + 1}</td>
-      <td><div class="stock"><span class="nm">${esc(r.n)}${r.legacy ? '<span class="tag" title="legacy_watchlist에 있는 종목. 첫 운영 때 신규 알림으로 다시 보내지 않습니다.">이전 언급</span>' : ""}</span><span class="cd">${r.t} · ${esc(r.m || "")}</span></div></td>
+      <td><div class="stock"><span class="nm">${esc(r.n)}${r.caution ? '<span class="tag">투자주의 · 후순위</span>' : ""}${r.legacy ? '<span class="tag" title="legacy_watchlist에 있는 종목. 첫 운영 때 신규 알림으로 다시 보내지 않습니다.">이전 언급</span>' : ""}</span><span class="cd">${r.t} · ${esc(r.m || "")}</span></div></td>
       <td>${esc(r.s)}</td>
       <td><div class="score"><span class="v">${r.sc}</span><span class="stack" data-i="${i}">${segs}</span></div></td>
       <td class="r num">${pct(r.gap)}</td>
@@ -500,6 +519,27 @@ function start(D) {
       <td><span class="state"></span></td>
     </tr>`;
   }).join("");
+  /* 조용한 매집 관찰군 */
+  const Q = D.quiet || [];
+  if (Q.length) {
+    $("quietPanel").hidden = false;
+    $("quietNote").textContent = D.quietNote;
+    const eok = (v) => (v >= 0 ? "+" : "") + (v / 1e8).toFixed(1) + "억";
+    $("quietRows").innerHTML = Q.map((r, i) => `<tr>
+      <td class="rank">${i + 1}</td>
+      <td><div class="stock"><span class="nm">${esc(r.n)}${r.caution ? '<span class="tag">투자주의 · 후순위</span>' : ""}</span><span class="cd">${r.t} · ${esc(r.m || "")}</span></div></td>
+      <td>${esc(r.s)}</td>
+      <td class="r num">${nf(r.close)}</td>
+      <td class="r num">${r.vc.toFixed(2)}</td>
+      <td class="r num">${eok(r.f5)}</td>
+      <td class="r num">${eok(r.i5)}</td>
+      <td class="r num">${eok(r.p5)}</td>
+      <td class="r num">${r.fd5}/5</td>
+      <td class="r num">${pct(r.r20)}</td>
+      <td>${r.passed ? "게이트 통과 · " + r.sc + "점" : esc(r.fail.slice(0, 2).join(", "))}</td>
+    </tr>`).join("");
+  }
+
   tbody.addEventListener("pointermove", (e) => {
     const s = e.target.closest(".stack");
     if (!s) return hideTip();
@@ -557,11 +597,13 @@ function start(D) {
 
   /* 엔진의 단계 판정(PRE_SIGNAL → APPROACHING)을 선택한 문턱으로 재현 */
   function stageOf(r, rank) {
+    if (r.reviewStatus !== "COMPLETE") return ["공시·위험 검토 필요", "hold"];
+    if (r.caution) return ["투자주의 · 후순위", "hold"];
     if (r.sc < state.thr) return ["관찰", ""];
     if (state.cap && rank >= D.maxEvents) return ["대기 · " + (rank + 1) + "위", "hold"];
-    if (r.vs >= D.preSignal[0] && r.vs < D.preSignal[1] && r.close < r.bo) return ["알림 · 거래량 선행", "alert"];
-    if (r.gap <= D.approachGap) return ["알림 · 상단 근접", "alert"];
-    return ["알림 · 신규 후보", "alert"];
+    if (r.vs >= D.preSignal[0] && r.vs < D.preSignal[1] && r.close < r.bo) return ["관찰 · 거래량 선행", "alert"];
+    if (r.gap <= D.approachGap) return ["관찰 · 상단 근접", "alert"];
+    return ["관찰 · 신규 후보", "alert"];
   }
 
   function render() {
@@ -571,14 +613,14 @@ function start(D) {
     $("thrOut").textContent = t + "점";
     $("sendN").textContent = send;
     $("f4").textContent = nf(over);
-    $("f4n").textContent = over === 0 ? "문턱 " + t + "점 이상 없음" : (state.cap && over > D.maxEvents ? "상위 " + D.maxEvents + "개만 발송" : "전부 발송");
+    $("f4n").textContent = over === 0 ? "문턱 " + t + "점 이상 없음" : (state.cap && over > D.maxEvents ? "상위 " + D.maxEvents + "개만 표시" : "전부 표시");
     let say;
     if (over === 0) {
       say = `<strong>${t}점을 넘는 종목이 없습니다.</strong> 게이트를 통과한 ${D.funnel.passed}종목 중 최고점이 ${maxScore}점입니다.`;
     } else if (state.cap && over > D.maxEvents) {
-      say = `<strong>${t}점 이상 ${over}종목</strong> 중 점수 상위 ${D.maxEvents}개만 보내고 나머지 ${over - D.maxEvents}개는 대기합니다.`;
+      say = `<strong>${t}점 이상 ${over}종목</strong> 중 점수 상위 ${D.maxEvents}개만 표시하고 나머지 ${over - D.maxEvents}개는 대기합니다.`;
     } else {
-      say = `<strong>${t}점 이상 ${over}종목</strong>이 알림 대상입니다.`;
+      say = `<strong>${t}점 이상 ${over}종목</strong>이 관찰 대상입니다. 공시·위험 검토 후 별도 승인이 필요합니다.`;
     }
     if (t === D.configThreshold) say += ` 지금 config.json의 설정값입니다.`;
     $("say").innerHTML = say;
